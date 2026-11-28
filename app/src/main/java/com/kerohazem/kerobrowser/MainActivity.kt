@@ -130,27 +130,109 @@ class MainActivity : Activity() {
 
     private fun showMenu() {
         val items = arrayOf(
+            "—— أدوات ——",
+            "🔗  فك الروابط المختصرة",
             "🧩  الإضافات",
             "🛡  إعدادات مانع الإعلانات (uBlock Origin)",
+            "—— تصفح ——",
             "➕  تبويب جديد",
             "🏠  الصفحة الرئيسية",
-            "🔗  مشاركة الرابط",
+            "📤  مشاركة الرابط",
             "ℹ  عن المتصفح"
         )
         AlertDialog.Builder(this).setItems(items) { _, i ->
             when (i) {
-                0 -> showExtensions()
-                1 -> openUblockSettings()
-                2 -> newTab(HOME, true)
-                3 -> currentSession()?.loadUri(HOME)
-                4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                1 -> showUnshorten(null)
+                2 -> showExtensions()
+                3 -> openUblockSettings()
+                5 -> newTab(HOME, true)
+                6 -> currentSession()?.loadUri(HOME)
+                7 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"; putExtra(Intent.EXTRA_TEXT, tabs.getOrNull(cur)?.url ?: "")
                 }, "مشاركة"))
-                5 -> AlertDialog.Builder(this).setTitle("Kero Browser 1.0")
-                    .setMessage("متصفح مبني على محرك Gecko (محرك فايرفوكس)، بإضافات ومانع إعلانات uBlock Origin جاهز.\n\ncreat by KeRo Hazem")
+                8 -> AlertDialog.Builder(this).setTitle("Kero Browser 1.1")
+                    .setMessage("متصفح مبني على محرك Gecko (محرك فايرفوكس)، بإضافات ومانع إعلانات uBlock Origin جاهز، وأداة فك الروابط المختصرة.\n\ncreat by KeRo Hazem")
                     .setPositiveButton("تمام", null).show()
             }
         }.show()
+    }
+
+    // ---------------------------------------------------------------- link unshortener
+    private val shorteners = setOf(
+        "bit.ly", "t.co", "tinyurl.com", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rebrand.ly", "shorturl.at",
+        "buff.ly", "t.ly", "rb.gy", "lnkd.in", "fb.me", "amzn.to", "youtu.be", "wa.me", "bitly.com", "tiny.cc", "s.id", "v.gd", "x.co"
+    )
+
+    private fun isShortLink(u: String): Boolean {
+        val host = try { Uri.parse(u).host?.lowercase()?.removePrefix("www.") } catch (e: Exception) { null } ?: return false
+        return host in shorteners && host != "youtu.be" && host != "wa.me"
+    }
+
+    /** Follow redirects by hand and return the whole chain (last item = final page). */
+    private fun resolveChain(start: String): List<String> {
+        val chain = ArrayList<String>()
+        var cur = start
+        chain.add(cur)
+        for (i in 0 until 15) {
+            val c = java.net.URL(cur).openConnection() as java.net.HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 12000; c.readTimeout = 12000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile; rv:145.0) Gecko/145.0 Firefox/145.0")
+            c.setRequestProperty("Accept", "text/html,*/*")
+            val code = c.responseCode
+            val loc = c.getHeaderField("Location")
+            c.disconnect()
+            if (code in 300..399 && loc != null) {
+                cur = java.net.URL(java.net.URL(cur), loc).toString()
+                if (chain.contains(cur)) break
+                chain.add(cur)
+            } else break
+        }
+        return chain
+    }
+
+    private fun showUnshorten(prefill: String?) {
+        val clip = try {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip?.getItemAt(0)?.text?.toString()
+        } catch (e: Exception) { null }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(4)) }
+        val et = EditText(this).apply {
+            hint = "الصق الرابط المختصر هنا"; setSingleLine(); setText(prefill ?: if (clip != null && clip.startsWith("http")) clip else "")
+        }
+        val result = TextView(this).apply { setPadding(0, dp(12), 0, dp(4)); setTextIsSelectable(true) }
+        box.addView(et); box.addView(result)
+        var finalUrl: String? = null
+        val dlg = AlertDialog.Builder(this).setTitle("🔗 فك الروابط المختصرة").setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("فك الرابط", null)
+            .setNeutralButton("افتح النهائي", null)
+            .setNegativeButton("إغلاق", null).create()
+        dlg.show()
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            var u = et.text.toString().trim()
+            if (u.isEmpty()) return@setOnClickListener
+            if (!u.startsWith("http")) u = "https://$u"
+            result.text = "بنتتبع الرابط…"
+            dlg.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
+            bg.execute {
+                try {
+                    val ch = resolveChain(u)
+                    ui.post {
+                        finalUrl = ch.last()
+                        val sb = StringBuilder()
+                        sb.append(if (ch.size == 1) "الرابط ده مش بيحوّل لحتة تانية:\n" else "الموقع الأصلي:\n")
+                        sb.append(ch.last()).append("\n\nعدد التحويلات: ").append(ch.size - 1)
+                        if (ch.size > 2) { sb.append("\n\nالمسار:"); ch.forEachIndexed { i, x -> sb.append("\n${i + 1}) ").append(x) } }
+                        result.text = sb.toString()
+                        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
+                    }
+                } catch (e: Exception) { ui.post { result.text = "تعذر تتبع الرابط: " + e.message } }
+            }
+        }
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            finalUrl?.let { u -> dlg.dismiss(); currentSession()?.loadUri(u) }
+        }
+        if (!prefill.isNullOrEmpty()) dlg.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
     }
 
     // ---------------------------------------------------------------- runtime + extensions
@@ -448,7 +530,7 @@ class MainActivity : Activity() {
             !t.contains(" ") && t.contains(".") -> "https://$t"
             else -> "https://www.google.com/search?q=" + Uri.encode(t)
         }
-        currentSession()?.loadUri(url)
+        if (isShortLink(url)) showUnshorten(url) else currentSession()?.loadUri(url)
         urlBar.clearFocus()
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(urlBar.windowToken, 0)
     }
@@ -483,6 +565,8 @@ class MainActivity : Activity() {
             }
             override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? {
                 val u = request.uri
+                if (u.startsWith("https://kero.local/unshorten")) { ui.post { showUnshorten(null) }; return GeckoResult.fromValue(AllowOrDeny.DENY) }
+                if (u.startsWith("https://kero.local/extensions")) { ui.post { showExtensions() }; return GeckoResult.fromValue(AllowOrDeny.DENY) }
                 val path = u.substringBefore('?')
                 if (path.endsWith(".xpi") || path.endsWith(".crx") || u.contains("addons.mozilla.org/firefox/downloads/")) {
                     ui.post { installAny(u) }
