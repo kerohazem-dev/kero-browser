@@ -62,6 +62,7 @@ class MainActivity : Activity() {
         window.decorView.layoutDirection = View.LAYOUT_DIRECTION_LTR
         buildUi()
         initRuntime()
+        intent?.getStringExtra("dltest")?.let { Downloads.add(this, it, "dltest.zip", null) }
         val first = intent?.data?.toString()
         newTab(first ?: HOME, true)
     }
@@ -132,6 +133,7 @@ class MainActivity : Activity() {
         val items = arrayOf(
             "—— أدوات ——",
             "🔗  فك الروابط المختصرة",
+            "⬇  التحميلات",
             "🧩  الإضافات",
             "🛡  إعدادات مانع الإعلانات (uBlock Origin)",
             "—— تصفح ——",
@@ -143,14 +145,15 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setItems(items) { _, i ->
             when (i) {
                 1 -> showUnshorten(null)
-                2 -> showExtensions()
-                3 -> openUblockSettings()
-                5 -> newTab(HOME, true)
-                6 -> currentSession()?.loadUri(HOME)
-                7 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                2 -> showDownloads()
+                3 -> showExtensions()
+                4 -> openUblockSettings()
+                6 -> newTab(HOME, true)
+                7 -> currentSession()?.loadUri(HOME)
+                8 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"; putExtra(Intent.EXTRA_TEXT, tabs.getOrNull(cur)?.url ?: "")
                 }, "مشاركة"))
-                8 -> AlertDialog.Builder(this).setTitle("Kero Browser 1.1")
+                9 -> AlertDialog.Builder(this).setTitle("Kero Browser 1.2")
                     .setMessage("متصفح مبني على محرك Gecko (محرك فايرفوكس)، بإضافات ومانع إعلانات uBlock Origin جاهز، وأداة فك الروابط المختصرة.\n\ncreat by KeRo Hazem")
                     .setPositiveButton("تمام", null).show()
             }
@@ -606,6 +609,7 @@ class MainActivity : Activity() {
             override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? {
                 val u = request.uri
                 if (u.startsWith("https://kero.local/unshorten")) { ui.post { showUnshorten(null) }; return GeckoResult.fromValue(AllowOrDeny.DENY) }
+                if (u.startsWith("https://kero.local/downloads")) { ui.post { showDownloads() }; return GeckoResult.fromValue(AllowOrDeny.DENY) }
                 if (u.startsWith("https://kero.local/extensions")) { ui.post { showExtensions() }; return GeckoResult.fromValue(AllowOrDeny.DENY) }
                 val path = u.substringBefore('?')
                 if (path.endsWith(".xpi") || path.endsWith(".crx") || u.contains("addons.mozilla.org/firefox/downloads/")) {
@@ -637,11 +641,52 @@ class MainActivity : Activity() {
     private fun download(r: WebResponse) {
         try {
             val name = URLUtil.guessFileName(r.uri, r.headers["content-disposition"], r.headers["content-type"])
-            val req = DownloadManager.Request(Uri.parse(r.uri))
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-            toast("بدأ التحميل: $name")
+            Downloads.add(this, r.uri, name, r.headers["content-type"])
+            toast("بدأ التحميل السريع: $name")
         } catch (e: Exception) { toast("تعذر التحميل: " + e.message) }
+    }
+
+    private fun showDownloads() {
+        Downloads.init(this)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
+        val dlg = AlertDialog.Builder(this).setTitle("⬇ التحميلات").setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("إغلاق", null).create()
+        fun render() {
+            box.removeAllViews()
+            val list = Downloads.items.toList()
+            if (list.isEmpty()) box.addView(TextView(this).apply { text = "مفيش تحميلات لسه" })
+            for (it in list) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
+                val pct = if (it.total > 0) (it.downloaded() * 100 / it.total).toInt() else 0
+                row.addView(TextView(this).apply { text = it.name; setTypeface(null, Typeface.BOLD) })
+                val st = when (it.state) {
+                    "running" -> "${Downloads.fmt(it.downloaded())} / ${if (it.total > 0) Downloads.fmt(it.total) else "؟"}  ·  ${Downloads.fmt(it.speed)}/s  ·  ${it.segStart.size} اتصالات"
+                    "paused" -> "متوقف ${pct}%"
+                    "done" -> "اكتمل · ${Downloads.fmt(it.total)}"
+                    "error" -> "فشل: ${it.error}"
+                    else -> "في الانتظار"
+                }
+                row.addView(TextView(this).apply { text = st; setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f) })
+                if (it.state == "running" || it.state == "paused") row.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; progress = pct })
+                val br = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                if (it.state == "running") br.addView(Button(this).apply { text = "إيقاف مؤقت"; setOnClickListener { _ -> Downloads.pause(it) } })
+                if (it.state == "paused" || it.state == "error") br.addView(Button(this).apply { text = "استكمال"; setOnClickListener { _ -> Downloads.start(it) } })
+                if (it.state == "done") br.addView(Button(this).apply {
+                    text = "فتح"
+                    setOnClickListener { _ ->
+                        try {
+                            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+                            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(it.finalUri), mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        } catch (e: Exception) { toast("مفيش تطبيق يفتح الملف ده") }
+                    }
+                })
+                br.addView(Button(this).apply { text = "حذف"; setOnClickListener { _ -> Downloads.remove(it, it.state != "done"); render() } })
+                row.addView(br)
+                box.addView(row)
+            }
+        }
+        render()
+        val tick = object : Runnable { override fun run() { if (dlg.isShowing) { render(); ui.postDelayed(this, 1000) } } }
+        dlg.show(); ui.postDelayed(tick, 1000)
     }
 }
