@@ -1,16 +1,26 @@
 mkdir -p /tmp/smoke
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); WW=${W%x*}; HH=${W#*x}
 for MODE in baseline opt; do
   adb shell am force-stop com.kerohazem.kerobrowser; sleep 3
   B=true; [ $MODE = opt ] && B=false
   adb logcat -c
-  adb shell am start -a android.intent.action.VIEW -d "https://en.wikipedia.org/wiki/Android" -n com.kerohazem.kerobrowser/.MainActivity --ez baseline $B --es dltest http://ipv4.download.thinkbroadband.com/20MB.zip
-  sleep 60
-  adb exec-out screencap -p > /tmp/smoke/$MODE.png
-  adb shell dumpsys meminfo com.kerohazem.kerobrowser > /tmp/smoke/mem_$MODE.txt
-  adb shell "ps -A | grep kerobrowser" > /tmp/smoke/ps_$MODE.txt
-  adb shell ls -la /sdcard/Download > /tmp/smoke/dl_$MODE.txt 2>&1
-  adb shell ls -la /sdcard/Android/data/com.kerohazem.kerobrowser/files/downloads >> /tmp/smoke/dl_$MODE.txt 2>&1
-  adb logcat -d | grep -E "KeroBrowser:|FATAL|GeckoDebugConfig" | cut -c1-600 > /tmp/smoke/log_$MODE.txt
+  adb shell am start -n com.kerohazem.kerobrowser/.MainActivity --ez baseline $B
+  sleep 35
+  adb shell input tap $((WW*400/1000)) $((HH*81/1000))
+  sleep 1
+  adb shell input text "example.com"
+  adb shell input keyevent 66
+  sleep 25
+  adb exec-out screencap -p > /tmp/smoke/typed_url_$MODE.png
+  adb shell input tap $((WW*400/1000)) $((HH*81/1000))
+  sleep 1
+  adb shell input keyevent KEYCODE_CTRL_LEFT
+  adb shell input keyevent --longpress KEYCODE_DEL
+  adb shell input text "youtube"
+  adb shell input keyevent 66
+  sleep 30
+  adb exec-out screencap -p > /tmp/smoke/typed_search_$MODE.png
+  adb logcat -d | grep -E "KeroBrowser:|FATAL|GeckoConsole.*(Error|error)" | cut -c1-400 | head -40 > /tmp/smoke/log_$MODE.txt
 done
 exit 0
