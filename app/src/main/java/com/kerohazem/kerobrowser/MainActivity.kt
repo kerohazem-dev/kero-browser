@@ -189,6 +189,11 @@ class MainActivity : Activity() {
         .setMessage("متصفح مبني على محرك Gecko (محرك فايرفوكس)، بإضافات ومانع إعلانات uBlock Origin جاهز، ومدير تحميلات سريع، وأداة فك الروابط المختصرة.\n\ncreat by KeRo Hazem")
         .setPositiveButton("تمام", null).show()
 
+    private val shorteners = setOf(
+        "bit.ly", "t.co", "tinyurl.com", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rebrand.ly", "shorturl.at",
+        "buff.ly", "t.ly", "rb.gy", "lnkd.in", "fb.me", "amzn.to", "youtu.be", "wa.me", "bitly.com", "tiny.cc", "s.id", "v.gd", "x.co"
+    )
+
     // history: lines "ts<TAB>title<TAB>url"
     private val histFile by lazy { File(filesDir, "history.tsv") }
     private fun addHistory(url: String, title: String) {
