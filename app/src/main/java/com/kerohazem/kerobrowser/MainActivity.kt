@@ -66,8 +66,21 @@ class MainActivity : Activity() {
         initRuntime()
         intent?.getStringExtra("dltest")?.let { Downloads.add(this, it, "dltest.zip", null) }
         val first = intent?.data?.toString()
-        newTab(first ?: homeUrl(), true)
+        val saved = sp().getString("session", "")!!.split('\n').filter { it.startsWith("http") }
+        if (first != null) newTab(first, true)
+        else if (saved.isNotEmpty()) {
+            saved.take(8).forEach { newTab(it, false) }
+            selectTab(sp().getInt("session_cur", 0).coerceIn(0, tabs.size - 1))
+        } else newTab(homeUrl(), true)
     }
+
+    private fun saveSession() {
+        val urls = tabs.map { it.url }.filter { it.startsWith("http") }
+        sp().edit().putString("session", urls.joinToString("\n")).putInt("session_cur", cur.coerceAtMost(maxOf(0, urls.size - 1))).apply()
+    }
+
+    override fun onPause() { saveSession(); super.onPause() }
+    override fun onStop() { saveSession(); super.onStop() }
 
     private fun btn(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
         text = label
@@ -164,7 +177,7 @@ class MainActivity : Activity() {
             "🛡  مانع الإعلانات (uBlock Origin)",
             "—— النظام ——",
             "⚙  الإعدادات",
-            "ℹ  عن المتصفح"
+            "👤  المطور"
         )
         AlertDialog.Builder(this).setItems(items) { _, i ->
             when (i) {
@@ -185,9 +198,37 @@ class MainActivity : Activity() {
         }.show()
     }
 
-    private fun showAbout() = AlertDialog.Builder(this).setTitle("Kero Browser 1.3")
-        .setMessage("متصفح مبني على محرك Gecko (محرك فايرفوكس)، بإضافات ومانع إعلانات uBlock Origin جاهز، ومدير تحميلات سريع، وأداة فك الروابط المختصرة.\n\ncreat by KeRo Hazem")
-        .setPositiveButton("تمام", null).show()
+    private fun showAbout() {
+        val NAVY = Color.parseColor("#0b1030"); val CARD = Color.parseColor("#161d4a"); val ACC = Color.parseColor("#ff9a3c")
+        fun rr(c: Int, r: Int) = GradientDrawable().apply { setColor(c); cornerRadius = dp(r).toFloat() }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(16), dp(20), dp(16), dp(24)); setBackgroundColor(NAVY) }
+        col.addView(TextView(this).apply { text = "معلومات المطور"; setTextColor(Color.WHITE); textSize = 22f; setTypeface(null, Typeface.BOLD); gravity = Gravity.CENTER })
+        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; background = rr(CARD, 20); setPadding(dp(18), dp(18), dp(18), dp(18)) }
+        card.addView(ImageView(this).apply { try { setImageBitmap(android.graphics.BitmapFactory.decodeStream(assets.open("logo_globe.png"))) } catch (_: Exception) {} }, LinearLayout.LayoutParams(dp(80), dp(80)))
+        card.addView(TextView(this).apply { text = "Kero Browser"; setTextColor(ACC); textSize = 20f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(8), 0, 0) })
+        card.addView(TextView(this).apply { text = "creat by KeRo Hazem"; setTextColor(Color.WHITE); textSize = 16f; setPadding(0, dp(4), 0, dp(2)); letterSpacing = 0.05f })
+        card.addView(TextView(this).apply { text = "النسخة 1.3 · محرك Gecko"; setTextColor(Color.parseColor("#9aa4d6")); textSize = 12f })
+        col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        val sup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; background = rr(CARD, 20); setPadding(dp(18), dp(18), dp(18), dp(18)) }
+        sup.addView(TextView(this).apply { text = "ادعم المطور"; setTextColor(Color.WHITE); textSize = 18f; setTypeface(null, Typeface.BOLD) })
+        sup.addView(TextView(this).apply { text = "لو التطبيق عجبك تقدر تدعمه عن طريق InstaPay"; setTextColor(Color.parseColor("#9aa4d6")); textSize = 13f; gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(12)) })
+        val qrBox = FrameLayout(this).apply { background = rr(Color.WHITE, 16); setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        qrBox.addView(ImageView(this).apply { adjustViewBounds = true; try { setImageBitmap(android.graphics.BitmapFactory.decodeStream(assets.open("instapay_qr.jpg"))) } catch (_: Exception) {} }, FrameLayout.LayoutParams(-1, -2))
+        sup.addView(qrBox, LinearLayout.LayoutParams(dp(250), -2))
+        val handle = "kerohaz@instapay"
+        sup.addView(TextView(this).apply { text = handle; setTextColor(ACC); textSize = 17f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(14), 0, dp(6)); setTextIsSelectable(true) })
+        sup.addView(TextView(this).apply {
+            text = "نسخ العنوان"; setTextColor(Color.parseColor("#2A1A00")); textSize = 15f; gravity = Gravity.CENTER; setTypeface(null, Typeface.BOLD)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Color.parseColor("#FFB020"), Color.parseColor("#FF7A18"))).apply { cornerRadius = dp(22).toFloat() }
+            setOnClickListener {
+                (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("instapay", handle))
+                Toast.makeText(this@MainActivity, "اتنسخ: $handle", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(dp(180), dp(44)))
+        col.addView(sup, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        col.addView(TextView(this).apply { text = "شكرا لاستخدامك التطبيق ❤"; setTextColor(Color.parseColor("#9aa4d6")); textSize = 12f; gravity = Gravity.CENTER; setPadding(0, dp(16), 0, 0) })
+        AlertDialog.Builder(this).setView(ScrollView(this).apply { setBackgroundColor(NAVY); addView(col) }).setPositiveButton("إغلاق", null).show()
+    }
 
     private val shorteners = setOf(
         "bit.ly", "t.co", "tinyurl.com", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rebrand.ly", "shorturl.at",
@@ -252,7 +293,7 @@ class MainActivity : Activity() {
         head("التحميلات")
         bt("فتح التنزيلات") { showDownloads() }
         head("عن المتصفح")
-        bt("Kero Browser 1.3") { showAbout() }
+        bt("المطور ودعم التطبيق") { showAbout() }
         AlertDialog.Builder(this).setTitle("⚙ الإعدادات").setView(ScrollView(this).apply { addView(box) }).setPositiveButton("تمام", null).show()
     }
 
