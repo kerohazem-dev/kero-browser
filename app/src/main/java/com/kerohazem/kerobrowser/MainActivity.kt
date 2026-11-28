@@ -1,0 +1,523 @@
+package com.kerohazem.kerobrowser
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.URLUtil
+import android.widget.*
+import org.mozilla.geckoview.*
+import java.io.File
+import java.util.concurrent.Executors
+
+class MainActivity : Activity() {
+
+    companion object {
+        var runtime: GeckoRuntime? = null
+        const val HOME = "resource://android/assets/home.html"
+        const val UBLOCK_ID = "uBlock0@raymondhill.net"
+        const val PICK_FILE = 77
+    }
+
+    class Tab(val session: GeckoSession) {
+        var title = ""
+        var url = ""
+        var canBack = false
+    }
+
+    private val tabs = mutableListOf<Tab>()
+    private var cur = 0
+    private lateinit var geckoView: GeckoView
+    private lateinit var urlBar: EditText
+    private lateinit var progress: ProgressBar
+    private lateinit var tabBtn: TextView
+    private lateinit var backBtn: TextView
+    private val ui = Handler(Looper.getMainLooper())
+    private val bg = Executors.newSingleThreadExecutor()
+    private val actions = HashMap<String, WebExtension.Action>()
+    private var extDialog: AlertDialog? = null
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+    private fun toast(s: String) = ui.post { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
+
+    // ---------------------------------------------------------------- UI
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.decorView.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        buildUi()
+        initRuntime()
+        val first = intent?.data?.toString()
+        newTab(first ?: HOME, true)
+    }
+
+    private fun btn(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        gravity = Gravity.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        minWidth = dp(44)
+        setPadding(dp(4), dp(8), dp(4), dp(8))
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0E1230"))
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        backBtn = btn("‹") { goBack() }
+        urlBar = EditText(this).apply {
+            setSingleLine()
+            hint = "ابحث أو اكتب عنوان"
+            setHintTextColor(Color.parseColor("#8a85b0"))
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            inputType = InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setPadding(dp(16), 0, dp(16), 0)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(22).toFloat()
+                setColor(Color.parseColor("#232a5c"))
+            }
+            setOnEditorActionListener { _, _, _ -> go(text.toString()); true }
+            setOnFocusChangeListener { _, f -> if (f) post { selectAll() } }
+        }
+        tabBtn = btn("1") { showTabs() }.apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(2), Color.WHITE)
+            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            minWidth = dp(30); minimumHeight = dp(30)
+        }
+        bar.addView(backBtn, LinearLayout.LayoutParams(dp(40), dp(44)))
+        bar.addView(urlBar, LinearLayout.LayoutParams(0, dp(44), 1f))
+        bar.addView(btn("↻") { currentSession()?.reload() }, LinearLayout.LayoutParams(dp(40), dp(44)))
+        bar.addView(tabBtn, LinearLayout.LayoutParams(dp(34), dp(34)).apply { setMargins(dp(4), 0, dp(4), 0) })
+        bar.addView(btn("⋮") { showMenu() }, LinearLayout.LayoutParams(dp(36), dp(44)))
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progress = 0
+            progressDrawable.setColorFilter(Color.parseColor("#ff9a3c"), android.graphics.PorterDuff.Mode.SRC_IN)
+        }
+        geckoView = GeckoView(this)
+        root.addView(bar)
+        root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
+        root.addView(geckoView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+    }
+
+    private fun showMenu() {
+        val items = arrayOf(
+            "🧩  الإضافات",
+            "🛡  إعدادات مانع الإعلانات (uBlock Origin)",
+            "➕  تبويب جديد",
+            "🏠  الصفحة الرئيسية",
+            "🔗  مشاركة الرابط",
+            "ℹ  عن المتصفح"
+        )
+        AlertDialog.Builder(this).setItems(items) { _, i ->
+            when (i) {
+                0 -> showExtensions()
+                1 -> openUblockSettings()
+                2 -> newTab(HOME, true)
+                3 -> currentSession()?.loadUri(HOME)
+                4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, tabs.getOrNull(cur)?.url ?: "")
+                }, "مشاركة"))
+                5 -> AlertDialog.Builder(this).setTitle("Kero Browser 1.0")
+                    .setMessage("متصفح مبني على محرك Gecko (محرك فايرفوكس)، بإضافات ومانع إعلانات uBlock Origin جاهز.\n\ncreat by KeRo Hazem")
+                    .setPositiveButton("تمام", null).show()
+            }
+        }.show()
+    }
+
+    // ---------------------------------------------------------------- runtime + extensions
+    private fun initRuntime() {
+        if (runtime == null) {
+            val cfg = File(filesDir, "geckoview-config.yaml")
+            cfg.writeText("prefs:\n  xpinstall.signatures.required: false\n  extensions.langpacks.signatures.required: false\n")
+            val settings = GeckoRuntimeSettings.Builder()
+                .extensionsWebAPIEnabled(true)
+                .configFilePath(cfg.absolutePath)
+                .build()
+            runtime = GeckoRuntime.create(applicationContext, settings)
+        }
+        val ctl = runtime!!.webExtensionController
+        ctl.setPromptDelegate(object : WebExtensionController.PromptDelegate {
+            override fun onInstallPromptRequest(
+                extension: WebExtension, permissions: Array<String>, origins: Array<String>,
+                dataCollectionPermissions: Array<String>
+            ): GeckoResult<WebExtension.PermissionPromptResponse>? {
+                val r = GeckoResult<WebExtension.PermissionPromptResponse>()
+                ui.post {
+                    val all = (permissions.toList() + origins.toList()).take(25).joinToString("\n• ", prefix = "• ")
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("إضافة \"" + (extension.metaData.name ?: "إضافة") + "\"؟")
+                        .setMessage("هتاخد الصلاحيات دي:\n" + (if (permissions.isEmpty() && origins.isEmpty()) "• بدون صلاحيات خاصة" else all))
+                        .setPositiveButton("إضافة") { _, _ -> r.complete(WebExtension.PermissionPromptResponse(true, false, false)) }
+                        .setNegativeButton("إلغاء") { _, _ -> r.complete(WebExtension.PermissionPromptResponse(false, false, false)) }
+                        .setOnCancelListener { r.complete(WebExtension.PermissionPromptResponse(false, false, false)) }
+                        .show()
+                }
+                return r
+            }
+
+            override fun onUpdatePrompt(
+                extension: WebExtension, newPermissions: Array<String>, newOrigins: Array<String>,
+                newDataCollectionPermissions: Array<String>
+            ): GeckoResult<AllowOrDeny>? = GeckoResult.fromValue(AllowOrDeny.ALLOW)
+
+            override fun onOptionalPrompt(
+                extension: WebExtension, permissions: Array<String>, origins: Array<String>,
+                dataCollectionPermissions: Array<String>
+            ): GeckoResult<AllowOrDeny>? = GeckoResult.fromValue(AllowOrDeny.ALLOW)
+        })
+        ctl.setAddonManagerDelegate(object : WebExtensionController.AddonManagerDelegate {
+            override fun onInstalled(extension: WebExtension) {
+                setupExt(extension); toast("اتثبتت الإضافة: " + (extension.metaData.name ?: ""))
+            }
+            override fun onEnabled(extension: WebExtension) { setupExt(extension) }
+        })
+        ctl.ensureBuiltIn("resource://android/assets/extensions/ublock/", UBLOCK_ID).accept(
+            { ext -> if (ext != null) setupExt(ext) },
+            { e -> toast("تعذر تشغيل مانع الإعلانات: " + e?.message) })
+        ctl.list().accept({ list -> list?.forEach { setupExt(it) } }, { })
+    }
+
+    private fun setupExt(ext: WebExtension) {
+        ext.setActionDelegate(object : WebExtension.ActionDelegate {
+            override fun onBrowserAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) {
+                if (session == null) actions[extension.id] = action
+            }
+            override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? = popup()
+            override fun onOpenPopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? = popup()
+        })
+        ext.setTabDelegate(object : WebExtension.TabDelegate {
+            override fun onNewTab(source: WebExtension, createDetails: WebExtension.CreateTabDetails): GeckoResult<GeckoSession>? {
+                val r = GeckoResult<GeckoSession>()
+                ui.post { r.complete(newTab(null, createDetails.active ?: true).session) }
+                return r
+            }
+            override fun onOpenOptionsPage(source: WebExtension) {
+                ui.post { source.metaData.optionsPageUrl?.let { newTab(it, true) } }
+            }
+        })
+    }
+
+    private fun popup(): GeckoResult<GeckoSession> {
+        val r = GeckoResult<GeckoSession>()
+        ui.post {
+            extDialog?.dismiss()
+            val s = GeckoSession()
+            s.open(runtime!!)
+            val gv = GeckoView(this)
+            gv.setSession(s)
+            val d = AlertDialog.Builder(this).setView(gv).create()
+            d.setOnDismissListener { s.close() }
+            d.show()
+            d.window?.setLayout(dp(340), dp(520))
+            extDialog = d
+            r.complete(s)
+        }
+        return r
+    }
+
+    private fun openUblockSettings() {
+        runtime!!.webExtensionController.list().accept({ list ->
+            val u = list?.firstOrNull { it.id == UBLOCK_ID }
+            val url = u?.metaData?.optionsPageUrl
+            if (url != null) newTab(url, true) else toast("إعدادات مانع الإعلانات مش جاهزة لسه")
+        }, { toast("تعذر فتح الإعدادات") })
+    }
+
+    private fun showExtensions() {
+        runtime!!.webExtensionController.list().accept({ list ->
+            val exts = list ?: emptyList()
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
+            val dlg = AlertDialog.Builder(this).setTitle("الإضافات (${exts.size})").setView(ScrollView(this).apply { addView(box) })
+                .setPositiveButton("إغلاق", null).create()
+            for (e in exts) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
+                val en = e.metaData.enabled
+                row.addView(TextView(this).apply {
+                    text = (e.metaData.name ?: e.id) + (if (e.metaData.isBuiltIn) "  (مدمجة)" else "") + (if (en) "" else "  [متوقفة]")
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setTypeface(null, Typeface.BOLD)
+                })
+                val br = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                actions[e.id]?.let { a ->
+                    br.addView(Button(this).apply { text = "فتح"; setOnClickListener { dlg.dismiss(); a.click() } })
+                }
+                e.metaData.optionsPageUrl?.let { u ->
+                    br.addView(Button(this).apply { text = "إعدادات"; setOnClickListener { dlg.dismiss(); newTab(u, true) } })
+                }
+                if (!e.metaData.isBuiltIn) {
+                    br.addView(Button(this).apply {
+                        text = if (en) "إيقاف" else "تشغيل"
+                        setOnClickListener {
+                            dlg.dismiss()
+                            val c = runtime!!.webExtensionController
+                            (if (en) c.disable(e, WebExtensionController.EnableSource.USER) else c.enable(e, WebExtensionController.EnableSource.USER))
+                                .accept({ }, { x -> toast("فشل: " + x?.message) })
+                        }
+                    })
+                    br.addView(Button(this).apply {
+                        text = "حذف"
+                        setOnClickListener {
+                            dlg.dismiss()
+                            runtime!!.webExtensionController.uninstall(e).accept({ toast("اتحذفت") }, { x -> toast("فشل: " + x?.message) })
+                        }
+                    })
+                }
+                row.addView(br)
+                box.addView(row)
+            }
+            box.addView(TextView(this).apply { text = "—— تثبيت إضافة جديدة ——"; gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(6)) })
+            fun add(label: String, f: () -> Unit) = box.addView(Button(this).apply { text = label; setOnClickListener { dlg.dismiss(); f() } })
+            add("🦊 تصفح متجر إضافات Firefox") { newTab("https://addons.mozilla.org/ar/android/", true) }
+            add("🌐 متجر Chrome (من رابط أو معرّف)") { askInstallUrl() }
+            add("📁 تثبيت من ملف (.xpi / .crx / .zip)") {
+                startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }, PICK_FILE)
+            }
+            add("⭐ إضافات مقترحة") { showRecommended() }
+            dlg.show()
+        }, { toast("تعذر قراءة الإضافات") })
+    }
+
+    private fun showRecommended() {
+        val names = arrayOf("Dark Reader (وضع ليلي)", "SponsorBlock (تخطي إعلانات يوتيوب)", "Privacy Badger", "Bitwarden", "I still don't care about cookies", "Violentmonkey (سكربتات)")
+        val slugs = arrayOf("darkreader", "sponsorblock", "privacy-badger17", "bitwarden-password-manager", "istilldontcareaboutcookies", "violentmonkey")
+        AlertDialog.Builder(this).setTitle("إضافات مقترحة").setItems(names) { _, i ->
+            installFromUrl("https://addons.mozilla.org/firefox/downloads/latest/${slugs[i]}/latest.xpi")
+        }.show()
+    }
+
+    private fun askInstallUrl() {
+        val et = EditText(this).apply { hint = "رابط من Chrome Web Store أو AMO أو ملف xpi/crx"; setSingleLine() }
+        AlertDialog.Builder(this).setTitle("تثبيت من رابط").setView(et)
+            .setPositiveButton("تثبيت") { _, _ -> installAny(et.text.toString().trim()) }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
+    /** Decide how to install a link: Chrome Web Store id, .crx, or Firefox .xpi. */
+    private fun installAny(link: String) {
+        if (link.isEmpty()) return
+        val isChromeStore = link.contains("chromewebstore.google.com") || link.contains("chrome.google.com/webstore") ||
+            (Regex("^[a-p]{32}$").matches(link))
+        if (isChromeStore) {
+            val id = Crx.extractId(link)
+            if (id == null) { toast("مش لاقي معرّف الإضافة في الرابط"); return }
+            toast("بنحمّل الإضافة من متجر Chrome…")
+            bg.execute {
+                try {
+                    val f = File(cacheDir, "dl_$id.crx"); Crx.download(id, f)
+                    installCrxFile(f, id)
+                } catch (e: Exception) { toast("فشل التحميل: " + e.message) }
+            }
+        } else if (link.endsWith(".crx") || link.contains(".crx?")) {
+            bg.execute {
+                try {
+                    val f = File(cacheDir, "dl_${System.currentTimeMillis()}.crx")
+                    java.net.URL(link).openStream().use { i -> f.outputStream().use { i.copyTo(it) } }
+                    installCrxFile(f, null)
+                } catch (e: Exception) { toast("فشل التحميل: " + e.message) }
+            }
+        } else installFromUrl(link)
+    }
+
+    private fun installCrxFile(f: File, id: String?) {
+        try {
+            val xpi = File(cacheDir, "conv_${System.currentTimeMillis()}.xpi")
+            xpi.writeBytes(Crx.convert(f.readBytes(), id))
+            installFromUrl(Uri.fromFile(xpi).toString(), true)
+        } catch (e: Exception) { toast("ملف الإضافة مش صالح: " + e.message) }
+    }
+
+    private fun installFromUrl(uri: String, fromFile: Boolean = false) {
+        ui.post {
+            toast("بنثبّت الإضافة…")
+            runtime!!.webExtensionController.install(
+                uri,
+                if (fromFile) WebExtensionController.INSTALLATION_METHOD_FROM_FILE else WebExtensionController.INSTALLATION_METHOD_MANAGER
+            ).accept(
+                { ext -> if (ext != null) { setupExt(ext); toast("تم تثبيت: " + (ext.metaData.name ?: "")) } },
+                { e ->
+                    val m = e?.message ?: ""
+                    toast(
+                        if (m.contains("sign", true) || m.contains("-3")) "الإضافة دي غير موقّعة من Mozilla، فايرفوكس رفض تثبيتها. ($m)"
+                        else "فشل التثبيت: $m"
+                    )
+                })
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_FILE && resultCode == RESULT_OK && data?.data != null) {
+            val u = data.data!!
+            bg.execute {
+                try {
+                    val bytes = contentResolver.openInputStream(u)!!.use { it.readBytes() }
+                    val f = File(cacheDir, "pick_${System.currentTimeMillis()}.bin"); f.writeBytes(bytes)
+                    val isCrx = bytes.size > 4 && bytes[0] == 'C'.code.toByte() && bytes[1] == 'r'.code.toByte()
+                    val name = u.lastPathSegment ?: ""
+                    if (isCrx || name.endsWith(".crx") || name.endsWith(".zip")) installCrxFile(f, null)
+                    else {
+                        val x = File(cacheDir, "pick_${System.currentTimeMillis()}.xpi"); f.copyTo(x, true)
+                        installFromUrl(Uri.fromFile(x).toString(), true)
+                    }
+                } catch (e: Exception) { toast("تعذر قراءة الملف: " + e.message) }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- tabs & navigation
+    private fun currentSession(): GeckoSession? = tabs.getOrNull(cur)?.session
+
+    private fun newTab(uri: String?, select: Boolean): Tab {
+        val s = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(false).build())
+        val tab = Tab(s)
+        wire(tab)
+        s.open(runtime!!)
+        tabs.add(tab)
+        if (select) selectTab(tabs.size - 1)
+        if (uri != null) s.loadUri(uri)
+        updateCount()
+        return tab
+    }
+
+    private fun selectTab(i: Int) {
+        if (i !in tabs.indices) return
+        cur = i
+        val t = tabs[i]
+        geckoView.setSession(t.session)
+        runtime?.webExtensionController?.setTabActive(t.session, true)
+        urlBar.setText(shownUrl(t.url))
+        backBtn.alpha = if (t.canBack) 1f else 0.4f
+        updateCount()
+    }
+
+    private fun closeTab(i: Int) {
+        if (i !in tabs.indices) return
+        val t = tabs.removeAt(i)
+        t.session.close()
+        if (tabs.isEmpty()) { newTab(HOME, true); return }
+        if (cur >= tabs.size) cur = tabs.size - 1
+        selectTab(cur)
+    }
+
+    private fun updateCount() { tabBtn.text = tabs.size.toString() }
+
+    private fun showTabs() {
+        val names = tabs.mapIndexed { i, t -> (if (i == cur) "● " else "○ ") + (t.title.ifEmpty { shownUrl(t.url).ifEmpty { "تبويب جديد" } }) }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("التبويبات")
+            .setItems(names) { _, i -> selectTab(i) }
+            .setPositiveButton("➕ جديد") { _, _ -> newTab(HOME, true) }
+            .setNegativeButton("إغلاق الحالي") { _, _ -> closeTab(cur) }
+            .setNeutralButton("إلغاء", null).show()
+    }
+
+    private fun shownUrl(u: String) = if (u.startsWith("resource://android/assets/home.html")) "" else u
+
+    private fun go(input: String) {
+        val t = input.trim()
+        if (t.isEmpty()) return
+        val url = when {
+            t.startsWith("http://") || t.startsWith("https://") || t.startsWith("resource:") || t.startsWith("about:") || t.startsWith("moz-extension:") -> t
+            !t.contains(" ") && t.contains(".") -> "https://$t"
+            else -> "https://www.google.com/search?q=" + Uri.encode(t)
+        }
+        currentSession()?.loadUri(url)
+        urlBar.clearFocus()
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(urlBar.windowToken, 0)
+    }
+
+    private fun goBack() { val t = tabs.getOrNull(cur) ?: return; if (t.canBack) t.session.goBack() }
+
+    override fun onBackPressed() {
+        val t = tabs.getOrNull(cur)
+        if (t != null && t.canBack) t.session.goBack()
+        else if (tabs.size > 1) closeTab(cur)
+        else super.onBackPressed()
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        intent?.data?.toString()?.let { newTab(it, true) }
+    }
+
+    private fun wire(tab: Tab) {
+        val s = tab.session
+        s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLocationChange(
+                session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
+            ) {
+                tab.url = url ?: ""
+                if (tabs.getOrNull(cur) === tab) urlBar.setText(shownUrl(tab.url))
+            }
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                tab.canBack = canGoBack
+                if (tabs.getOrNull(cur) === tab) backBtn.alpha = if (canGoBack) 1f else 0.4f
+            }
+            override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? {
+                val u = request.uri
+                val path = u.substringBefore('?')
+                if (path.endsWith(".xpi") || path.endsWith(".crx") || u.contains("addons.mozilla.org/firefox/downloads/")) {
+                    ui.post { installAny(u) }
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                return null
+            }
+            override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                val r = GeckoResult<GeckoSession>()
+                ui.post { r.complete(newTab(null, true).session) }
+                return r
+            }
+        }
+        s.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onProgressChange(session: GeckoSession, p: Int) {
+                if (tabs.getOrNull(cur) === tab) { progress.progress = p; progress.visibility = if (p in 1..99) View.VISIBLE else View.INVISIBLE }
+            }
+        }
+        s.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) { tab.title = title ?: "" }
+            override fun onCloseRequest(session: GeckoSession) { val i = tabs.indexOfFirst { it === tab }; ui.post { closeTab(i) } }
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                download(response)
+            }
+        }
+    }
+
+    private fun download(r: WebResponse) {
+        try {
+            val name = URLUtil.guessFileName(r.uri, r.headers["content-disposition"], r.headers["content-type"])
+            val req = DownloadManager.Request(Uri.parse(r.uri))
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+            toast("بدأ التحميل: $name")
+        } catch (e: Exception) { toast("تعذر التحميل: " + e.message) }
+    }
+}

@@ -1,0 +1,41 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Fetch uBlock Origin (built-in ad blocker)
+        run: |
+          mkdir -p app/src/main/assets/extensions/ublock
+          curl -fL -o /tmp/ubo.xpi "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
+          unzip -q -o /tmp/ubo.xpi -d app/src/main/assets/extensions/ublock
+          rm -rf app/src/main/assets/extensions/ublock/META-INF
+          grep -o '"version": *"[^"]*"' app/src/main/assets/extensions/ublock/manifest.json | head -1
+          grep -o '"id": *"[^"]*"' app/src/main/assets/extensions/ublock/manifest.json | head -1
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+      - name: Build arm64
+        run: gradle :app:assembleDebug -Pabi=arm64-v8a --no-daemon && cp app/build/outputs/apk/debug/app-debug.apk /tmp/KeroBrowser-arm64.apk
+      - name: Build armv7
+        run: gradle :app:assembleDebug -Pabi=armeabi-v7a --no-daemon && cp app/build/outputs/apk/debug/app-debug.apk /tmp/KeroBrowser-armv7.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeroBrowser-apk
+          path: /tmp/KeroBrowser-*.apk
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" /tmp/KeroBrowser-arm64.apk /tmp/KeroBrowser-armv7.apk --title "Kero Browser ${{ github.ref_name }}" --notes "Kero Browser - GeckoView + uBlock Origin"
