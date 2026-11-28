@@ -203,7 +203,7 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = rr(Color.parseColor("#fbfbff"), 24); setPadding(dp(8), dp(10), dp(8), dp(10)); layoutDirection = View.LAYOUT_DIRECTION_RTL }
         fun act(icon: Int, enabled: Boolean, f: () -> Unit) = ImageView(this).apply {
             setImageResource(icon); setColorFilter(if (enabled) INK else Color.parseColor("#b5b9d1")); background = rr(CHIP, 24)
-            setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { dlg.dismiss(); f() }
+            setPadding(dp(9), dp(9), dp(9), dp(9)); setOnClickListener { dlg.dismiss(); f() }
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(dp(4), dp(4), dp(4), dp(8)) }
         val quick = listOf(
@@ -213,7 +213,7 @@ class MainActivity : Activity() {
             act(R.drawable.ic_download, true) { showDownloads() },
             act(R.drawable.ic_refresh, true) { currentSession()?.reload() }
         )
-        quick.forEach { row.addView(it, LinearLayout.LayoutParams(0, dp(48), 1f).apply { setMargins(dp(4), 0, dp(4), 0) }) }
+        quick.forEach { row.addView(it, LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(3), 0, dp(3), 0) }) }
         card.addView(row)
         fun divider(label: String) {
             card.addView(View(this).apply { setBackgroundColor(Color.parseColor("#e3e6f3")) }, LinearLayout.LayoutParams(-1, dp(1)).apply { setMargins(dp(10), dp(4), dp(10), dp(2)) })
@@ -226,12 +226,12 @@ class MainActivity : Activity() {
                 val o = TypedValue(); if (theme.resolveAttribute(android.R.attr.selectableItemBackground, o, true)) foreground = resources.getDrawable(o.resourceId, theme)
             }
             r.addView(ImageView(this).apply { setImageResource(icon); setColorFilter(INK) }, LinearLayout.LayoutParams(dp(24), dp(24)))
-            r.addView(TextView(this).apply { text = label; setTextColor(INK); textSize = 16f; setPadding(dp(16), 0, dp(8), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(TextView(this).apply { text = label; setTextColor(INK); textSize = 15f; setPadding(dp(14), 0, dp(6), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
             if (check != null) r.addView(TextView(this).apply {
                 text = if (check) "✓" else ""; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 14f
                 background = if (check) rr(ACC, 6) else GradientDrawable().apply { setStroke(dp(2), Color.parseColor("#9aa0c4")); cornerRadius = dp(6).toFloat() }
             }, LinearLayout.LayoutParams(dp(22), dp(22)))
-            card.addView(r, LinearLayout.LayoutParams(-1, dp(50)))
+            card.addView(r, LinearLayout.LayoutParams(-1, dp(46)))
         }
         divider("تصفح")
         item(R.drawable.ic_add, "تبويب جديد") { newTab(homeUrl(), true) }
@@ -252,7 +252,7 @@ class MainActivity : Activity() {
         dlg.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.TOP or Gravity.END)
-            val lp = attributes; lp.y = dp(56); lp.x = dp(8); lp.width = minOf(dp(320), (resources.displayMetrics.widthPixels * 0.9).toInt())
+            val lp = attributes; lp.y = dp(56); lp.x = dp(8); lp.width = minOf(dp(280), (resources.displayMetrics.widthPixels * 0.72).toInt())
             lp.height = (resources.displayMetrics.heightPixels * 0.85).toInt(); attributes = lp
         }
         dlg.show()
@@ -267,7 +267,7 @@ class MainActivity : Activity() {
         card.addView(ImageView(this).apply { try { setImageBitmap(android.graphics.BitmapFactory.decodeStream(assets.open("logo_globe.png"))) } catch (_: Exception) {} }, LinearLayout.LayoutParams(dp(80), dp(80)))
         card.addView(TextView(this).apply { text = "Kero Browser"; setTextColor(ACC); textSize = 20f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(8), 0, 0) })
         card.addView(TextView(this).apply { text = "creat by KeRo Hazem"; setTextColor(Color.WHITE); textSize = 16f; setPadding(0, dp(4), 0, dp(2)); letterSpacing = 0.05f })
-        card.addView(TextView(this).apply { text = "النسخة 1.4 · محرك Gecko"; setTextColor(Color.parseColor("#9aa4d6")); textSize = 12f })
+        card.addView(TextView(this).apply { text = "النسخة 1.4.1 · محرك Gecko"; setTextColor(Color.parseColor("#9aa4d6")); textSize = 12f })
         col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         val sup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; background = rr(CARD, 20); setPadding(dp(18), dp(18), dp(18), dp(18)) }
         sup.addView(TextView(this).apply { text = "ادعم المطور"; setTextColor(Color.WHITE); textSize = 18f; setTypeface(null, Typeface.BOLD) })
