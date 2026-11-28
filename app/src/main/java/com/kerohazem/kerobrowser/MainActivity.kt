@@ -262,7 +262,7 @@ class MainActivity : Activity() {
                 val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
                 val en = e.metaData.enabled
                 row.addView(TextView(this).apply {
-                    text = (e.metaData.name ?: e.id) + (if (e.metaData.isBuiltIn) "  (مدمجة)" else "") + (if (en) "" else "  [متوقفة]")
+                    text = (e.metaData.name ?: e.id) + (if (e.isBuiltIn) "  (مدمجة)" else "") + (if (en) "" else "  [متوقفة]")
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f); setTypeface(null, Typeface.BOLD)
                 })
                 val br = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -272,7 +272,7 @@ class MainActivity : Activity() {
                 e.metaData.optionsPageUrl?.let { u ->
                     br.addView(Button(this).apply { text = "إعدادات"; setOnClickListener { dlg.dismiss(); newTab(u, true) } })
                 }
-                if (!e.metaData.isBuiltIn) {
+                if (!e.isBuiltIn) {
                     br.addView(Button(this).apply {
                         text = if (en) "إيقاف" else "تشغيل"
                         setOnClickListener {
