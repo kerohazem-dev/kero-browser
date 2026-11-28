@@ -23,12 +23,13 @@ WW=${W%x*}; HH=${W#*x}
 adb shell input tap $((WW*925/1000)) $((HH*81/1000))
 sleep 2
 adb exec-out screencap -p > /tmp/smoke/menu.png
-tapText "الإضافات" > /tmp/smoke/tap1.txt
-sleep 3
-adb exec-out screencap -p > /tmp/smoke/ext.png
-adb shell input keyevent 4
-adb shell am start -a android.intent.action.VIEW -d "https://canyoublockit.com/extreme-test/" com.kerohazem.kerobrowser
-sleep 50
-adb exec-out screencap -p > /tmp/smoke/adtest.png
+tapText "فك الروابط" > /tmp/smoke/tap1.txt
+sleep 2
+adb shell input text "httpbin.org/redirect/3"
+sleep 1
+adb exec-out screencap -p > /tmp/smoke/unshort_in.png
+tapText "فك الرابط" > /tmp/smoke/tap2.txt
+sleep 12
+adb exec-out screencap -p > /tmp/smoke/unshort_out.png
 adb logcat -d | grep -E "KeroBrowser:|FATAL" | cut -c1-300 > /tmp/smoke/log2.txt
 exit 0
