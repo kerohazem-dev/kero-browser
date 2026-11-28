@@ -239,7 +239,45 @@ class MainActivity : Activity() {
     private fun initRuntime() {
         if (runtime == null) {
             val cfg = File(filesDir, "geckoview-config.yaml")
-            cfg.writeText("prefs:\n  xpinstall.signatures.required: false\n  extensions.langpacks.signatures.required: false\n")
+            val sb = StringBuilder("prefs:\n  xpinstall.signatures.required: false\n  extensions.langpacks.signatures.required: false\n")
+            if (!intent.getBooleanExtra("baseline", false)) {
+                // low-memory + privacy profile
+                val p = linkedMapOf<String, Any>(
+                    "dom.ipc.processCount" to 1,
+                    "dom.ipc.processCount.webIsolated" to 1,
+                    "dom.ipc.processPrelaunch.enabled" to false,
+                    "browser.sessionhistory.max_total_viewers" to 0,
+                    "browser.sessionhistory.max_entries" to 20,
+                    "browser.cache.memory.capacity" to 16384,
+                    "browser.cache.memory.max_entry_size" to 2048,
+                    "browser.cache.disk.capacity" to 102400,
+                    "media.memory_cache_max_size" to 16384,
+                    "media.memory_caches_combined_limit_kb" to 131072,
+                    "image.mem.max_decoded_image_kb" to 65536,
+                    "image.cache.size" to 2097152,
+                    "image.mem.surfacecache.max_size_kb" to 65536,
+                    "javascript.options.mem.gc_incremental_slice_ms" to 20,
+                    "javascript.options.mem.high_water_mark" to 64,
+                    "gfx.canvas.accelerated" to false,
+                    "network.dns.disablePrefetch" to true,
+                    "network.prefetch-next" to false,
+                    "network.http.speculative-parallel-limit" to 0,
+                    "toolkit.telemetry.enabled" to false,
+                    "toolkit.telemetry.unified" to false,
+                    "toolkit.telemetry.archive.enabled" to false,
+                    "datareporting.healthreport.uploadEnabled" to false,
+                    "datareporting.policy.dataSubmissionEnabled" to false,
+                    "app.shield.optoutstudies.enabled" to false,
+                    "app.normandy.enabled" to false,
+                    "browser.crashReports.unsubmittedCheck.enabled" to false,
+                    "browser.safebrowsing.malware.enabled" to false,
+                    "browser.safebrowsing.phishing.enabled" to false,
+                    "extensions.getAddons.cache.enabled" to false,
+                    "network.captive-portal-service.enabled" to false
+                )
+                p.forEach { (k, v) -> sb.append("  ").append(k).append(": ").append(v).append("\n") }
+            }
+            cfg.writeText(sb.toString())
             val settings = GeckoRuntimeSettings.Builder()
                 .extensionsWebAPIEnabled(true)
                 .configFilePath(cfg.absolutePath)
@@ -491,8 +529,10 @@ class MainActivity : Activity() {
 
     private fun selectTab(i: Int) {
         if (i !in tabs.indices) return
+        tabs.getOrNull(cur)?.let { if (it !== tabs[i]) it.session.setActive(false) }
         cur = i
         val t = tabs[i]
+        t.session.setActive(true)
         geckoView.setSession(t.session)
         runtime?.webExtensionController?.setTabActive(t.session, true)
         urlBar.setText(shownUrl(t.url))
