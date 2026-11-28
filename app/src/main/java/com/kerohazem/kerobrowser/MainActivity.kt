@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     companion object {
         var runtime: GeckoRuntime? = null
         const val HOME = "resource://android/assets/home.html"
+        const val GOOGLE = "https://www.google.com/"
         const val UBLOCK_ID = "uBlock0@raymondhill.net"
         const val PICK_FILE = 77
     }
@@ -39,6 +40,7 @@ class MainActivity : Activity() {
         var title = ""
         var url = ""
         var canBack = false
+        var desktop = false
     }
 
     private val tabs = mutableListOf<Tab>()
@@ -64,7 +66,7 @@ class MainActivity : Activity() {
         initRuntime()
         intent?.getStringExtra("dltest")?.let { Downloads.add(this, it, "dltest.zip", null) }
         val first = intent?.data?.toString()
-        newTab(first ?: HOME, true)
+        newTab(first ?: homeUrl(), true)
     }
 
     private fun btn(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
@@ -129,42 +131,125 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun sp() = getSharedPreferences("kb", Context.MODE_PRIVATE)
+    private fun homeUrl() = if (sp().getString("home", "google") == "custom") HOME else GOOGLE
+
+    private fun applyView(t: Tab) {
+        t.session.settings.userAgentMode = if (t.desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        t.session.settings.viewportMode = if (t.desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+    }
+
+    private fun toggleDesktop() {
+        val t = tabs.getOrNull(cur) ?: return
+        t.desktop = !t.desktop
+        applyView(t)
+        t.session.reload()
+        toast(if (t.desktop) "وضع الكمبيوتر: شغال" else "وضع الموبايل: شغال")
+    }
+
     private fun showMenu() {
+        val d = tabs.getOrNull(cur)?.desktop == true
         val items = arrayOf(
-            "—— أدوات ——",
-            "🔗  فك الروابط المختصرة",
-            "⬇  التحميلات",
-            "🧩  الإضافات",
-            "🛡  إعدادات مانع الإعلانات (uBlock Origin)",
             "—— تصفح ——",
             "➕  تبويب جديد",
             "🏠  الصفحة الرئيسية",
+            "🖥  وضع الكمبيوتر: " + (if (d) "شغال ✓ (اضغط للرجوع للموبايل)" else "مقفول"),
             "📤  مشاركة الرابط",
+            "—— مكتبتي ——",
+            "🕘  السجل",
+            "⬇  التنزيلات",
+            "🧩  الإضافات",
+            "—— أدوات ——",
+            "🔗  فك الروابط المختصرة",
+            "🛡  مانع الإعلانات (uBlock Origin)",
+            "—— النظام ——",
+            "⚙  الإعدادات",
             "ℹ  عن المتصفح"
         )
         AlertDialog.Builder(this).setItems(items) { _, i ->
             when (i) {
-                1 -> showUnshorten(null)
-                2 -> showDownloads()
-                3 -> showExtensions()
-                4 -> openUblockSettings()
-                6 -> newTab(HOME, true)
-                7 -> currentSession()?.loadUri(HOME)
-                8 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                1 -> newTab(homeUrl(), true)
+                2 -> currentSession()?.loadUri(homeUrl())
+                3 -> toggleDesktop()
+                4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"; putExtra(Intent.EXTRA_TEXT, tabs.getOrNull(cur)?.url ?: "")
                 }, "مشاركة"))
-                9 -> AlertDialog.Builder(this).setTitle("Kero Browser 1.2")
-                    .setMessage("متصفح مبني على محرك Gecko (محرك فايرفوكس)، بإضافات ومانع إعلانات uBlock Origin جاهز، وأداة فك الروابط المختصرة.\n\ncreat by KeRo Hazem")
-                    .setPositiveButton("تمام", null).show()
+                6 -> showHistory()
+                7 -> showDownloads()
+                8 -> showExtensions()
+                10 -> showUnshorten(null)
+                11 -> openUblockSettings()
+                13 -> showSettings()
+                14 -> showAbout()
             }
         }.show()
     }
 
-    // ---------------------------------------------------------------- link unshortener
-    private val shorteners = setOf(
-        "bit.ly", "t.co", "tinyurl.com", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rebrand.ly", "shorturl.at",
-        "buff.ly", "t.ly", "rb.gy", "lnkd.in", "fb.me", "amzn.to", "youtu.be", "wa.me", "bitly.com", "tiny.cc", "s.id", "v.gd", "x.co"
-    )
+    private fun showAbout() = AlertDialog.Builder(this).setTitle("Kero Browser 1.3")
+        .setMessage("متصفح مبني على محرك Gecko (محرك فايرفوكس)، بإضافات ومانع إعلانات uBlock Origin جاهز، ومدير تحميلات سريع، وأداة فك الروابط المختصرة.\n\ncreat by KeRo Hazem")
+        .setPositiveButton("تمام", null).show()
+
+    // history: lines "ts<TAB>title<TAB>url"
+    private val histFile by lazy { File(filesDir, "history.tsv") }
+    private fun addHistory(url: String, title: String) {
+        if (!url.startsWith("http")) return
+        bg.execute {
+            try {
+                val lines = if (histFile.exists()) histFile.readLines().toMutableList() else mutableListOf()
+                if (lines.lastOrNull()?.substringAfterLast('\t') == url) lines.removeAt(lines.size - 1)
+                lines.add("${System.currentTimeMillis()}\t${title.replace('\t', ' ').replace('\n', ' ')}\t$url")
+                histFile.writeText(lines.takeLast(500).joinToString("\n") + "\n")
+            } catch (e: Exception) { }
+        }
+    }
+    private fun updateHistoryTitle(url: String, title: String) {
+        if (!url.startsWith("http") || title.isEmpty()) return
+        bg.execute {
+            try {
+                if (!histFile.exists()) return@execute
+                val lines = histFile.readLines().toMutableList()
+                val i = lines.indexOfLast { it.substringAfterLast('\t') == url }
+                if (i >= 0) { val ts = lines[i].substringBefore('\t'); lines[i] = "$ts\t${title.replace('\t', ' ')}\t$url"; histFile.writeText(lines.joinToString("\n") + "\n") }
+            } catch (e: Exception) { }
+        }
+    }
+
+    private fun showHistory() {
+        val rows = try { if (histFile.exists()) histFile.readLines().filter { it.isNotBlank() }.reversed() else emptyList() } catch (e: Exception) { emptyList() }
+        val fmt = java.text.SimpleDateFormat("d/M HH:mm", java.util.Locale.ENGLISH)
+        val entries = rows.map { it.split('\t') }.filter { it.size >= 3 }
+        val b = AlertDialog.Builder(this).setTitle("🕘 السجل")
+        if (entries.isEmpty()) b.setMessage("السجل فاضي") else
+            b.setItems(entries.map { (it[1].ifEmpty { it[2] }.take(60)) + "\n" + fmt.format(java.util.Date(it[0].toLongOrNull() ?: 0)) + "  ·  " + it[2].removePrefix("https://").removePrefix("http://").take(50) }.toTypedArray()) { _, i ->
+                currentSession()?.loadUri(entries[i][2])
+            }
+        b.setNegativeButton("مسح السجل") { _, _ -> histFile.delete(); toast("تم مسح السجل") }
+        b.setNeutralButton("إغلاق", null).show()
+    }
+
+    private fun showSettings() {
+        val p = sp()
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        fun head(t: String) = box.addView(TextView(this).apply { text = t; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#ff9a3c")); setPadding(0, dp(14), 0, dp(4)) })
+        fun sw(t: String, on: Boolean, f: (Boolean) -> Unit) = box.addView(Switch(this).apply { text = t; isChecked = on; setPadding(0, dp(6), 0, dp(6)); setOnCheckedChangeListener { _, c -> f(c) } })
+        fun bt(t: String, f: () -> Unit) = box.addView(Button(this).apply { text = t; setOnClickListener { f() } })
+        head("العرض")
+        sw("وضع الكمبيوتر في كل التبويبات الجديدة", p.getBoolean("desktop_default", false)) { p.edit().putBoolean("desktop_default", it).apply() }
+        head("الصفحة الرئيسية")
+        sw("الصفحة الرئيسية المخصصة بدل جوجل", p.getString("home", "google") == "custom") { p.edit().putString("home", if (it) "custom" else "google").apply() }
+        bt("فتح الصفحة المخصصة الآن") { currentSession()?.loadUri(HOME) }
+        head("مانع الإعلانات")
+        bt("إعدادات uBlock Origin") { openUblockSettings() }
+        bt("الإضافات") { showExtensions() }
+        head("الخصوصية")
+        bt("مسح السجل") { histFile.delete(); toast("تم مسح السجل") }
+        bt("مسح الكوكيز والكاش") { runtime?.storageController?.clearData(org.mozilla.geckoview.StorageController.ClearFlags.ALL); toast("تم المسح") }
+        head("التحميلات")
+        bt("فتح التنزيلات") { showDownloads() }
+        head("عن المتصفح")
+        bt("Kero Browser 1.3") { showAbout() }
+        AlertDialog.Builder(this).setTitle("⚙ الإعدادات").setView(ScrollView(this).apply { addView(box) }).setPositiveButton("تمام", null).show()
+    }
 
     private fun isShortLink(u: String): Boolean {
         val host = try { Uri.parse(u).host?.lowercase()?.removePrefix("www.") } catch (e: Exception) { null } ?: return false
@@ -246,22 +331,13 @@ class MainActivity : Activity() {
             if (!intent.getBooleanExtra("baseline", false)) {
                 // low-memory + privacy profile
                 val p = linkedMapOf<String, Any>(
-                    "dom.ipc.processCount" to 1,
-                    "dom.ipc.processCount.webIsolated" to 1,
                     "dom.ipc.processPrelaunch.enabled" to false,
-                    "browser.sessionhistory.max_total_viewers" to 0,
                     "browser.sessionhistory.max_entries" to 20,
                     "browser.cache.memory.capacity" to 16384,
                     "browser.cache.memory.max_entry_size" to 2048,
                     "browser.cache.disk.capacity" to 102400,
                     "media.memory_cache_max_size" to 16384,
                     "media.memory_caches_combined_limit_kb" to 131072,
-                    "image.mem.max_decoded_image_kb" to 65536,
-                    "image.cache.size" to 2097152,
-                    "image.mem.surfacecache.max_size_kb" to 65536,
-                    "javascript.options.mem.gc_incremental_slice_ms" to 20,
-                    "javascript.options.mem.high_water_mark" to 64,
-                    "gfx.canvas.accelerated" to false,
                     "network.dns.disablePrefetch" to true,
                     "network.prefetch-next" to false,
                     "network.http.speculative-parallel-limit" to 0,
@@ -273,8 +349,6 @@ class MainActivity : Activity() {
                     "app.shield.optoutstudies.enabled" to false,
                     "app.normandy.enabled" to false,
                     "browser.crashReports.unsubmittedCheck.enabled" to false,
-                    "browser.safebrowsing.malware.enabled" to false,
-                    "browser.safebrowsing.phishing.enabled" to false,
                     "extensions.getAddons.cache.enabled" to false,
                     "network.captive-portal-service.enabled" to false
                 )
@@ -521,6 +595,7 @@ class MainActivity : Activity() {
     private fun newTab(uri: String?, select: Boolean): Tab {
         val s = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(false).build())
         val tab = Tab(s)
+        if (sp().getBoolean("desktop_default", false)) { tab.desktop = true; applyView(tab) }
         wire(tab)
         s.open(runtime!!)
         tabs.add(tab)
@@ -547,7 +622,7 @@ class MainActivity : Activity() {
         if (i !in tabs.indices) return
         val t = tabs.removeAt(i)
         t.session.close()
-        if (tabs.isEmpty()) { newTab(HOME, true); return }
+        if (tabs.isEmpty()) { newTab(homeUrl(), true); return }
         if (cur >= tabs.size) cur = tabs.size - 1
         selectTab(cur)
     }
@@ -558,7 +633,7 @@ class MainActivity : Activity() {
         val names = tabs.mapIndexed { i, t -> (if (i == cur) "● " else "○ ") + (t.title.ifEmpty { shownUrl(t.url).ifEmpty { "تبويب جديد" } }) }.toTypedArray()
         AlertDialog.Builder(this).setTitle("التبويبات")
             .setItems(names) { _, i -> selectTab(i) }
-            .setPositiveButton("➕ جديد") { _, _ -> newTab(HOME, true) }
+            .setPositiveButton("➕ جديد") { _, _ -> newTab(homeUrl(), true) }
             .setNegativeButton("إغلاق الحالي") { _, _ -> closeTab(cur) }
             .setNeutralButton("إلغاء", null).show()
     }
@@ -600,6 +675,7 @@ class MainActivity : Activity() {
                 hasUserGesture: Boolean
             ) {
                 tab.url = url ?: ""
+                addHistory(tab.url, tab.title)
                 if (tabs.getOrNull(cur) === tab) urlBar.setText(shownUrl(tab.url))
             }
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -630,7 +706,9 @@ class MainActivity : Activity() {
             }
         }
         s.contentDelegate = object : GeckoSession.ContentDelegate {
-            override fun onTitleChange(session: GeckoSession, title: String?) { tab.title = title ?: "" }
+            override fun onTitleChange(session: GeckoSession, title: String?) { tab.title = title ?: ""; updateHistoryTitle(tab.url, tab.title) }
+            override fun onCrash(session: GeckoSession) { ui.post { toast("الصفحة وقفت، بنعيد التحميل"); session.close(); session.open(runtime!!); if (tabs.getOrNull(cur) === tab) geckoView.setSession(session); session.loadUri(if (tab.url.startsWith("http")) tab.url else homeUrl()) } }
+            override fun onKill(session: GeckoSession) { ui.post { toast("الصفحة اتقفلت لتوفير الذاكرة، بنعيد التحميل"); session.open(runtime!!); if (tabs.getOrNull(cur) === tab) geckoView.setSession(session); session.loadUri(if (tab.url.startsWith("http")) tab.url else homeUrl()) } }
             override fun onCloseRequest(session: GeckoSession) { val i = tabs.indexOfFirst { it === tab }; ui.post { closeTab(i) } }
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 download(response)
