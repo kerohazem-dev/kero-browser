@@ -2,6 +2,7 @@ name: Smoke test (emulator)
 on: workflow_dispatch
 jobs:
   smoke:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
