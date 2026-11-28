@@ -201,8 +201,8 @@ class MainActivity : Activity() {
             override fun onEnabled(extension: WebExtension) { setupExt(extension) }
         })
         ctl.ensureBuiltIn("resource://android/assets/extensions/ublock/", UBLOCK_ID).accept(
-            { ext -> if (ext != null) setupExt(ext) },
-            { e -> toast("تعذر تشغيل مانع الإعلانات: " + e?.message) })
+            { ext -> android.util.Log.i("KeroBrowser", "UBO_OK " + ext?.metaData?.name + " v" + ext?.metaData?.version + " enabled=" + ext?.metaData?.enabled); if (ext != null) setupExt(ext) },
+            { e -> android.util.Log.e("KeroBrowser", "UBO_FAIL " + e?.message); toast("تعذر تشغيل مانع الإعلانات: " + e?.message) })
         ctl.list().accept({ list -> list?.forEach { setupExt(it) } }, { })
     }
 
