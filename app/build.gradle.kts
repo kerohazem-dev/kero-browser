@@ -4,7 +4,7 @@ plugins {
 }
 
 val abi = (project.findProperty("abi") as String?) ?: "arm64-v8a"
-val geckoVersion = "161.0.20261118180411"
+val geckoVersion = "145.0.20251124145406"
 
 android {
     namespace = "com.kerohazem.kerobrowser"
