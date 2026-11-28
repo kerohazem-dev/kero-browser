@@ -45,6 +45,50 @@ object Crx {
         return data
     }
 
+    /** If manifest.json sits inside a folder (e.g. a GitHub zip), lift that folder to the root. */
+    fun stripRoot(zip: ByteArray): ByteArray {
+        var prefix: String? = null
+        ZipInputStream(ByteArrayInputStream(zip)).use { zi ->
+            var e: ZipEntry? = zi.nextEntry
+            val names = ArrayList<String>()
+            while (e != null) { names.add(e.name); e = zi.nextEntry }
+            if (names.contains("manifest.json")) return zip
+            prefix = names.filter { it.endsWith("/manifest.json") }.minByOrNull { it.length }?.removeSuffix("manifest.json")
+        }
+        val p = prefix ?: return zip
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zo ->
+            ZipInputStream(ByteArrayInputStream(zip)).use { zi ->
+                var e: ZipEntry? = zi.nextEntry
+                while (e != null) {
+                    if (!e.isDirectory && e.name.startsWith(p)) { zo.putNextEntry(ZipEntry(e.name.removePrefix(p))); zo.write(zi.readBytes()); zo.closeEntry() }
+                    e = zi.nextEntry
+                }
+            }
+        }
+        return out.toByteArray()
+    }
+
+    /** True when the manifest lacks a gecko id or is an MV3 service-worker-only background. Signed xpis are left untouched. */
+    fun needsFix(zip: ByteArray): Boolean {
+        ZipInputStream(ByteArrayInputStream(zip)).use { zi ->
+            var e: ZipEntry? = zi.nextEntry
+            while (e != null) {
+                if (e.name == "manifest.json") {
+                    var t = String(zi.readBytes(), Charsets.UTF_8); if (t.startsWith("\uFEFF")) t = t.substring(1)
+                    val m = JSONObject(t)
+                    val hasId = m.optJSONObject("browser_specific_settings")?.optJSONObject("gecko")?.has("id") == true ||
+                        m.optJSONObject("applications")?.optJSONObject("gecko")?.has("id") == true
+                    val bg = m.optJSONObject("background")
+                    val sw = bg != null && bg.has("service_worker") && !bg.has("scripts")
+                    return !hasId || sw
+                }
+                e = zi.nextEntry
+            }
+        }
+        return true
+    }
+
     /** Rewrite manifest so Gecko accepts a Chrome extension (adds an id, MV3 background scripts). */
     fun convert(raw: ByteArray, idHint: String?): ByteArray {
         val zip = zipBytes(raw)

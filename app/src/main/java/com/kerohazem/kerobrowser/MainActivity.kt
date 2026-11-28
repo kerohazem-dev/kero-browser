@@ -66,6 +66,7 @@ class MainActivity : Activity() {
         initRuntime()
         intent?.getStringExtra("dltest")?.let { Downloads.add(this, it, "dltest.zip", null) }
         val first = intent?.data?.toString()
+        intent?.getStringExtra("exttest")?.let { p -> bg.execute { ui.postDelayed({ bg.execute { handleExtBytes(File(p).readBytes()) } }, 15000) } }
         val saved = sp().getString("session", "")!!.split('\n').filter { it.startsWith("http") }
         if (first != null) newTab(first, true)
         else if (saved.isNotEmpty()) {
@@ -604,9 +605,10 @@ class MainActivity : Activity() {
                 uri,
                 if (fromFile) WebExtensionController.INSTALLATION_METHOD_FROM_FILE else WebExtensionController.INSTALLATION_METHOD_MANAGER
             ).accept(
-                { ext -> if (ext != null) { setupExt(ext); toast("تم تثبيت: " + (ext.metaData.name ?: "")) } },
+                { ext -> if (ext != null) { android.util.Log.i("KeroBrowser", "EXT_OK " + ext.id); setupExt(ext); toast("تم تثبيت: " + (ext.metaData.name ?: "")) } },
                 { e ->
                     val m = e?.message ?: ""
+                    android.util.Log.i("KeroBrowser", "EXT_FAIL " + e)
                     toast(
                         if (m.contains("sign", true) || m.contains("-3")) "الإضافة دي غير موقّعة من Mozilla، فايرفوكس رفض تثبيتها. ($m)"
                         else "فشل التثبيت: $m"
@@ -620,18 +622,23 @@ class MainActivity : Activity() {
         if (requestCode == PICK_FILE && resultCode == RESULT_OK && data?.data != null) {
             val u = data.data!!
             bg.execute {
-                try {
-                    val bytes = contentResolver.openInputStream(u)!!.use { it.readBytes() }
-                    val f = File(cacheDir, "pick_${System.currentTimeMillis()}.bin"); f.writeBytes(bytes)
-                    val isCrx = bytes.size > 4 && bytes[0] == 'C'.code.toByte() && bytes[1] == 'r'.code.toByte()
-                    val name = u.lastPathSegment ?: ""
-                    if (isCrx || name.endsWith(".crx") || name.endsWith(".zip")) installCrxFile(f, null)
-                    else {
-                        val x = File(cacheDir, "pick_${System.currentTimeMillis()}.xpi"); f.copyTo(x, true)
-                        installFromUrl(Uri.fromFile(x).toString(), true)
-                    }
-                } catch (e: Exception) { toast("تعذر قراءة الملف: " + e.message) }
+                try { handleExtBytes(contentResolver.openInputStream(u)!!.use { it.readBytes() }) }
+                catch (e: Exception) { toast("تعذر قراءة الملف: " + e.message) }
             }
+        }
+    }
+
+    /** Any picked extension file: crx, zip or xpi, signed or not. Rewrites the manifest only when needed. */
+    private fun handleExtBytes(bytes: ByteArray) {
+        try {
+            val raw = Crx.stripRoot(Crx.zipBytes(bytes))
+            val out = if (Crx.needsFix(raw)) Crx.convert(raw, null) else raw
+            val x = File(cacheDir, "ext_${System.currentTimeMillis()}.xpi"); x.writeBytes(out)
+            android.util.Log.i("KeroBrowser", "EXT_FILE fix=${out !== raw} size=${out.size}")
+            installFromUrl(Uri.fromFile(x).toString(), true)
+        } catch (e: Exception) {
+            android.util.Log.i("KeroBrowser", "EXT_BAD " + e)
+            toast("ملف الإضافة مش صالح: " + e.message)
         }
     }
 
