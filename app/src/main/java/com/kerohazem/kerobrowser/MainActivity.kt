@@ -161,42 +161,101 @@ class MainActivity : Activity() {
         toast(if (t.desktop) "وضع الكمبيوتر: شغال" else "وضع الموبايل: شغال")
     }
 
+    private fun translateUrl(url: String, lang: String): String? {
+        val u = try { Uri.parse(url) } catch (e: Exception) { return null }
+        val host = u.host ?: return null
+        if (!url.startsWith("http")) return null
+        val h = host.replace("-", "--").replace(".", "-") + ".translate.goog"
+        val q = StringBuilder(u.encodedPath ?: "/")
+        val parts = ArrayList<String>()
+        u.encodedQuery?.let { parts.add(it) }
+        parts.add("_x_tr_sl=auto"); parts.add("_x_tr_tl=$lang"); parts.add("_x_tr_hl=$lang"); parts.add("_x_tr_pto=wapp")
+        return "https://$h$q?" + parts.joinToString("&")
+    }
+
+    private fun untranslateUrl(url: String): String? {
+        val u = Uri.parse(url); val h = u.host ?: return null
+        if (!h.endsWith(".translate.goog")) return null
+        val orig = h.removeSuffix(".translate.goog").replace("--", "\u0000").replace("-", ".").replace("\u0000", "-")
+        val q = (u.encodedQuery ?: "").split("&").filter { it.isNotEmpty() && !it.startsWith("_x_tr_") }.joinToString("&")
+        return "https://$orig" + (u.encodedPath ?: "/") + (if (q.isNotEmpty()) "?$q" else "")
+    }
+
+    private fun showTranslate() {
+        val t = tabs.getOrNull(cur) ?: return
+        val back = untranslateUrl(t.url)
+        if (back != null) { t.session.loadUri(back); return }
+        if (!t.url.startsWith("http")) { toast("افتح صفحة موقع الأول"); return }
+        val langs = arrayOf("العربية" to "ar", "English" to "en", "Français" to "fr", "Español" to "es", "Deutsch" to "de", "Türkçe" to "tr")
+        AlertDialog.Builder(this).setTitle("ترجمة الصفحة إلى")
+            .setItems(langs.map { it.first }.toTypedArray()) { _, i -> translateUrl(t.url, langs[i].second)?.let { t.session.loadUri(it) } }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
     private fun showMenu() {
-        val d = tabs.getOrNull(cur)?.desktop == true
-        val items = arrayOf(
-            "—— تصفح ——",
-            "➕  تبويب جديد",
-            "🏠  الصفحة الرئيسية",
-            "🖥  وضع الكمبيوتر: " + (if (d) "شغال ✓ (اضغط للرجوع للموبايل)" else "مقفول"),
-            "📤  مشاركة الرابط",
-            "—— مكتبتي ——",
-            "🕘  السجل",
-            "⬇  التنزيلات",
-            "🧩  الإضافات",
-            "—— أدوات ——",
-            "🔗  فك الروابط المختصرة",
-            "🛡  مانع الإعلانات (uBlock Origin)",
-            "—— النظام ——",
-            "⚙  الإعدادات",
-            "👤  المطور"
+        val t = tabs.getOrNull(cur)
+        val d = t?.desktop == true
+        val translated = t != null && untranslateUrl(t.url) != null
+        val INK = Color.parseColor("#1b1f3b"); val SUBC = Color.parseColor("#6b7194"); val CHIP = Color.parseColor("#e8ecfb"); val ACC = Color.parseColor("#ff7a18")
+        fun rr(c: Int, r: Int) = GradientDrawable().apply { setColor(c); cornerRadius = dp(r).toFloat() }
+        val dlg = android.app.Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = rr(Color.parseColor("#fbfbff"), 24); setPadding(dp(8), dp(10), dp(8), dp(10)); layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        fun act(icon: Int, enabled: Boolean, f: () -> Unit) = ImageView(this).apply {
+            setImageResource(icon); setColorFilter(if (enabled) INK else Color.parseColor("#b5b9d1")); background = rr(CHIP, 24)
+            setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { dlg.dismiss(); f() }
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR; setPadding(dp(4), dp(4), dp(4), dp(8)) }
+        val quick = listOf(
+            act(R.drawable.ic_back, t?.canBack == true) { goBack() },
+            act(R.drawable.ic_forward, true) { currentSession()?.goForward() },
+            act(R.drawable.ic_share, true) { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, t?.url ?: "") }, "مشاركة")) },
+            act(R.drawable.ic_download, true) { showDownloads() },
+            act(R.drawable.ic_refresh, true) { currentSession()?.reload() }
         )
-        AlertDialog.Builder(this).setItems(items) { _, i ->
-            when (i) {
-                1 -> newTab(homeUrl(), true)
-                2 -> currentSession()?.loadUri(homeUrl())
-                3 -> toggleDesktop()
-                4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, tabs.getOrNull(cur)?.url ?: "")
-                }, "مشاركة"))
-                6 -> showHistory()
-                7 -> showDownloads()
-                8 -> showExtensions()
-                10 -> showUnshorten(null)
-                11 -> openUblockSettings()
-                13 -> showSettings()
-                14 -> showAbout()
+        quick.forEach { row.addView(it, LinearLayout.LayoutParams(0, dp(48), 1f).apply { setMargins(dp(4), 0, dp(4), 0) }) }
+        card.addView(row)
+        fun divider(label: String) {
+            card.addView(View(this).apply { setBackgroundColor(Color.parseColor("#e3e6f3")) }, LinearLayout.LayoutParams(-1, dp(1)).apply { setMargins(dp(10), dp(4), dp(10), dp(2)) })
+            card.addView(TextView(this).apply { text = label; setTextColor(SUBC); textSize = 12f; setPadding(dp(14), dp(6), dp(14), dp(2)) })
+        }
+        fun item(icon: Int, label: String, check: Boolean? = null, f: () -> Unit) {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(14), 0)
+                setOnClickListener { dlg.dismiss(); f() }
+                val o = TypedValue(); if (theme.resolveAttribute(android.R.attr.selectableItemBackground, o, true)) foreground = resources.getDrawable(o.resourceId, theme)
             }
-        }.show()
+            r.addView(ImageView(this).apply { setImageResource(icon); setColorFilter(INK) }, LinearLayout.LayoutParams(dp(24), dp(24)))
+            r.addView(TextView(this).apply { text = label; setTextColor(INK); textSize = 16f; setPadding(dp(16), 0, dp(8), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (check != null) r.addView(TextView(this).apply {
+                text = if (check) "✓" else ""; gravity = Gravity.CENTER; setTextColor(Color.WHITE); textSize = 14f
+                background = if (check) rr(ACC, 6) else GradientDrawable().apply { setStroke(dp(2), Color.parseColor("#9aa0c4")); cornerRadius = dp(6).toFloat() }
+            }, LinearLayout.LayoutParams(dp(22), dp(22)))
+            card.addView(r, LinearLayout.LayoutParams(-1, dp(50)))
+        }
+        divider("تصفح")
+        item(R.drawable.ic_add, "تبويب جديد") { newTab(homeUrl(), true) }
+        item(R.drawable.ic_home, "الصفحة الرئيسية") { currentSession()?.loadUri(homeUrl()) }
+        item(R.drawable.ic_desktop, "وضع الكمبيوتر", d) { toggleDesktop() }
+        divider("مكتبتي")
+        item(R.drawable.ic_history, "السجل") { showHistory() }
+        item(R.drawable.ic_download, "التنزيلات") { showDownloads() }
+        item(R.drawable.ic_puzzle, "الإضافات") { showExtensions() }
+        divider("أدوات")
+        item(R.drawable.ic_translate, if (translated) "عرض الصفحة الأصلية" else "ترجمة الصفحة", translated) { showTranslate() }
+        item(R.drawable.ic_link, "فك الروابط المختصرة") { showUnshorten(null) }
+        item(R.drawable.ic_shield, "مانع الإعلانات (uBlock Origin)") { openUblockSettings() }
+        divider("النظام")
+        item(R.drawable.ic_tune, "الإعدادات") { showSettings() }
+        item(R.drawable.ic_person, "المطور") { showAbout() }
+        dlg.setContentView(ScrollView(this).apply { addView(card); isVerticalScrollBarEnabled = false })
+        dlg.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.TOP or Gravity.END)
+            val lp = attributes; lp.y = dp(56); lp.x = dp(8); lp.width = minOf(dp(320), (resources.displayMetrics.widthPixels * 0.9).toInt())
+            lp.height = (resources.displayMetrics.heightPixels * 0.85).toInt(); attributes = lp
+        }
+        dlg.show()
     }
 
     private fun showAbout() {
@@ -208,7 +267,7 @@ class MainActivity : Activity() {
         card.addView(ImageView(this).apply { try { setImageBitmap(android.graphics.BitmapFactory.decodeStream(assets.open("logo_globe.png"))) } catch (_: Exception) {} }, LinearLayout.LayoutParams(dp(80), dp(80)))
         card.addView(TextView(this).apply { text = "Kero Browser"; setTextColor(ACC); textSize = 20f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(8), 0, 0) })
         card.addView(TextView(this).apply { text = "creat by KeRo Hazem"; setTextColor(Color.WHITE); textSize = 16f; setPadding(0, dp(4), 0, dp(2)); letterSpacing = 0.05f })
-        card.addView(TextView(this).apply { text = "النسخة 1.3 · محرك Gecko"; setTextColor(Color.parseColor("#9aa4d6")); textSize = 12f })
+        card.addView(TextView(this).apply { text = "النسخة 1.4 · محرك Gecko"; setTextColor(Color.parseColor("#9aa4d6")); textSize = 12f })
         col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         val sup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; background = rr(CARD, 20); setPadding(dp(18), dp(18), dp(18), dp(18)) }
         sup.addView(TextView(this).apply { text = "ادعم المطور"; setTextColor(Color.WHITE); textSize = 18f; setTypeface(null, Typeface.BOLD) })
@@ -607,7 +666,8 @@ class MainActivity : Activity() {
             ).accept(
                 { ext -> if (ext != null) { android.util.Log.i("KeroBrowser", "EXT_OK " + ext.id); setupExt(ext); toast("تم تثبيت: " + (ext.metaData.name ?: "")) } },
                 { e ->
-                    val m = e?.message ?: ""
+                    val code = (e as? WebExtension.InstallException)?.code
+                    val m = (e?.message ?: "").ifEmpty { "" } + (if (code != null) " code=$code" else "") + " " + (e?.javaClass?.simpleName ?: "")
                     android.util.Log.i("KeroBrowser", "EXT_FAIL " + e)
                     toast(
                         if (m.contains("sign", true) || m.contains("-3")) "الإضافة دي غير موقّعة من Mozilla، فايرفوكس رفض تثبيتها. ($m)"
