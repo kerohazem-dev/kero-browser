@@ -43,6 +43,8 @@ class MainActivity : Activity() {
         var desktop = false
     }
 
+    private lateinit var bubble: ImageView
+    private val extNames = HashMap<String, String>()
     private val tabs = mutableListOf<Tab>()
     private var cur = 0
     private lateinit var geckoView: GeckoView
@@ -143,6 +145,34 @@ class MainActivity : Activity() {
         root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
         root.addView(geckoView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        bubble = ImageView(this).apply {
+            setImageResource(R.drawable.ic_puzzle); setColorFilter(Color.WHITE)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#ff9a3c"), Color.parseColor("#ff5a1f"))).apply { shape = GradientDrawable.OVAL }
+            setPadding(dp(11), dp(11), dp(11), dp(11)); elevation = dp(8).toFloat(); visibility = View.GONE; alpha = 0.92f
+            var dx = 0f; var dy = 0f; var sx = 0f; var sy = 0f; var moved = false
+            setOnTouchListener { v, e ->
+                when (e.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> { dx = v.x - e.rawX; dy = v.y - e.rawY; sx = e.rawX; sy = e.rawY; moved = false }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        if (Math.abs(e.rawX - sx) > dp(6) || Math.abs(e.rawY - sy) > dp(6)) moved = true
+                        if (moved) {
+                            val pw = (v.parent as View).width; val ph = (v.parent as View).height
+                            v.x = (e.rawX + dx).coerceIn(0f, (pw - v.width).toFloat()); v.y = (e.rawY + dy).coerceIn(0f, (ph - v.height).toFloat())
+                        }
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        if (!moved) openUserExt() else sp().edit().putFloat("bx", v.x).putFloat("by", v.y).apply()
+                    }
+                }
+                true
+            }
+        }
+        addContentView(bubble, FrameLayout.LayoutParams(dp(50), dp(50)))
+        bubble.post {
+            val pw = (bubble.parent as View).width; val ph = (bubble.parent as View).height
+            bubble.x = sp().getFloat("bx", (pw - dp(66)).toFloat()).coerceIn(0f, (pw - dp(50)).toFloat())
+            bubble.y = sp().getFloat("by", (ph * 0.62f)).coerceIn(0f, (ph - dp(50)).toFloat())
+        }
     }
 
     private fun sp() = getSharedPreferences("kb", Context.MODE_PRIVATE)
@@ -267,7 +297,7 @@ class MainActivity : Activity() {
         card.addView(ImageView(this).apply { try { setImageBitmap(android.graphics.BitmapFactory.decodeStream(assets.open("logo_globe.png"))) } catch (_: Exception) {} }, LinearLayout.LayoutParams(dp(80), dp(80)))
         card.addView(TextView(this).apply { text = "Kero Browser"; setTextColor(ACC); textSize = 20f; setTypeface(null, Typeface.BOLD); setPadding(0, dp(8), 0, 0) })
         card.addView(TextView(this).apply { text = "creat by KeRo Hazem"; setTextColor(Color.WHITE); textSize = 16f; setPadding(0, dp(4), 0, dp(2)); letterSpacing = 0.05f })
-        card.addView(TextView(this).apply { text = "النسخة 1.4.1 · محرك Gecko"; setTextColor(Color.parseColor("#9aa4d6")); textSize = 12f })
+        card.addView(TextView(this).apply { text = "النسخة 1.5 · محرك Gecko"; setTextColor(Color.parseColor("#9aa4d6")); textSize = 12f })
         col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         val sup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; background = rr(CARD, 20); setPadding(dp(18), dp(18), dp(18), dp(18)) }
         sup.addView(TextView(this).apply { text = "ادعم المطور"; setTextColor(Color.WHITE); textSize = 18f; setTypeface(null, Typeface.BOLD) })
@@ -512,7 +542,7 @@ class MainActivity : Activity() {
     private fun setupExt(ext: WebExtension) {
         ext.setActionDelegate(object : WebExtension.ActionDelegate {
             override fun onBrowserAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) {
-                if (session == null) actions[extension.id] = action
+                if (session == null) { actions[extension.id] = action; extNames[extension.id] = extension.metaData.name ?: extension.id; ui.post { updateBubble() } }
             }
             override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? = popup()
             override fun onOpenPopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? = popup()
@@ -529,6 +559,23 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun userExtIds() = actions.keys.filter { it != UBLOCK_ID }
+
+    private fun updateBubble() {
+        if (!::bubble.isInitialized) return
+        bubble.visibility = if (userExtIds().isNotEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun openUserExt() {
+        val ids = userExtIds()
+        when {
+            ids.isEmpty() -> toast("مفيش إضافات")
+            ids.size == 1 -> actions[ids[0]]?.click()
+            else -> AlertDialog.Builder(this).setTitle("اختار إضافة")
+                .setItems(ids.map { extNames[it] ?: it }.toTypedArray()) { _, i -> actions[ids[i]]?.click() }.show()
+        }
+    }
+
     private fun popup(): GeckoResult<GeckoSession> {
         val r = GeckoResult<GeckoSession>()
         ui.post {
@@ -537,10 +584,16 @@ class MainActivity : Activity() {
             s.open(runtime!!)
             val gv = GeckoView(this)
             gv.setSession(s)
-            val d = AlertDialog.Builder(this).setView(gv).create()
+            // render at a larger virtual size and scale down so wide popups fit a phone screen
+            val vw = dp(440); val vh = dp(680)
+            val sc = minOf(0.72f, resources.displayMetrics.widthPixels * 0.92f / vw, resources.displayMetrics.heightPixels * 0.78f / vh)
+            val holder = FrameLayout(this)
+            gv.pivotX = 0f; gv.pivotY = 0f; gv.scaleX = sc; gv.scaleY = sc
+            holder.addView(gv, FrameLayout.LayoutParams(vw, vh))
+            val d = AlertDialog.Builder(this).setView(holder).create()
             d.setOnDismissListener { s.close() }
             d.show()
-            d.window?.setLayout(dp(340), dp(520))
+            d.window?.setLayout((vw * sc).toInt() + dp(24), (vh * sc).toInt() + dp(24))
             extDialog = d
             r.complete(s)
         }
